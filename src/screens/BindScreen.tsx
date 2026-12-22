@@ -17,7 +17,7 @@ import {
   MUSIC_PLATFORMS,
   VinylCard,
 } from '../types/vinyl';
-import { isValidHttpUrl, parseShareText } from '../domain/musicLinkParser';
+import { isValidHttpUrl, parseShareText, resolveShareTextAsync } from '../domain/musicLinkParser';
 import { pickLocalAudioFile } from '../services/localAudioImporter';
 
 interface BindScreenProps {
@@ -79,10 +79,12 @@ export function BindScreen({ onCardCreated }: BindScreenProps) {
         showToast('请粘贴有效的网易云 / QQ音乐 / 汽水音乐分享链接');
         return;
       }
-      mediaUri = parsedShare.cleanUrl;
-      platform = parsedShare.platform;
-      contentType = parsedShare.contentType;
-      externalId = parsedShare.externalId;
+      const resolved = await resolveShareTextAsync(shareInput);
+      const finalParsed = resolved ?? parsedShare;
+      mediaUri = finalParsed.cleanUrl;
+      platform = finalParsed.platform;
+      contentType = finalParsed.contentType;
+      externalId = finalParsed.externalId;
     } else if (sourceType === 'DIRECT_URL') {
       if (!isValidHttpUrl(directUrl)) {
         showToast('请输入以 http:// 或 https:// 开头的音频直链');

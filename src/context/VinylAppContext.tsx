@@ -7,7 +7,8 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { Linking, Platform } from 'react-native';
+import { Platform } from 'react-native';
+import * as Linking from 'expo-linking';
 import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import * as Haptics from 'expo-haptics';
 import {
@@ -35,6 +36,12 @@ export interface NfcTapBurst {
   isColdStart: boolean;
 }
 
+interface PendingIncomingLink {
+  url: string;
+  isColdStart: boolean;
+  receivedAt: number;
+}
+
 interface VinylAppContextValue {
   cards: VinylCard[];
   activeCard: VinylCard | null;
@@ -47,6 +54,7 @@ interface VinylAppContextValue {
   ceremonyState: CeremonyState | null;
   nfcTapBurst: NfcTapBurst | null;
   toastMessage: string | null;
+  lastReceivedUrl: string | null;
   clearToast: () => void;
   showToast: (msg: string) => void;
   playCard: (card: VinylCard, options?: { fromNfcTap?: boolean; isColdStart?: boolean }) => void;
@@ -70,6 +78,8 @@ export function VinylAppProvider({ children }: { children: React.ReactNode }) {
   const [ceremonyState, setCeremonyState] = useState<CeremonyState | null>(null);
   const [nfcTapBurst, setNfcTapBurst] = useState<NfcTapBurst | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [lastReceivedUrl, setLastReceivedUrl] = useState<string | null>(null);
+  const [pendingLink, setPendingLink] = useState<PendingIncomingLink | null>(null);
 
   const player = useAudioPlayer(null, { updateInterval: 250 });
   const status = useAudioPlayerStatus(player);
@@ -77,7 +87,6 @@ export function VinylAppProvider({ children }: { children: React.ReactNode }) {
   const ceremonyTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const burstTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingUrlRef = useRef<string | null>(null);
   const cardsRef = useRef<VinylCard[]>([]);
 
   useEffect(() => {
@@ -112,27 +121,25 @@ export function VinylAppProvider({ children }: { children: React.ReactNode }) {
         playsInSilentMode: true,
         shouldPlayInBackground: true,
         interruptionMode: 'doNotMix',
-      }).catch(() => {
-        // 忽略在模拟器或受限环境下的非致命音频会话错误
-      });
+      }).catch(() => {});
     }
   }, []);
 
-  // 初始化加载本地唱片库
+  // 初始化加载本地唱片库（同步更新 cardsRef 避免冷启动竞态）
   useEffect(() => {
     let mounted = true;
     loadVinylCards().then((loaded) => {
       if (!mounted) return;
+      cardsRef.current = loaded;
       setCards(loaded);
       setCardsLoaded(true);
-      if (loaded.length > 0 && !activeCard) {
-        setActiveCard(loaded[0]);
+      if (loaded.length > 0) {
+        setActiveCard((prev) => prev ?? loaded[0]);
       }
     });
     return () => {
       mounted = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const recordCardPlay = useCallback((cardId: string) => {
@@ -143,6 +150,7 @@ export function VinylAppProvider({ children }: { children: React.ReactNode }) {
           ? { ...c, playCount: c.playCount + 1, lastPlayedAt: now }
           : c
       );
+      cardsRef.current = next;
       persistVinylCards(next).catch(() => {});
       return next;
     });
@@ -199,7 +207,7 @@ export function VinylAppProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      // 第三方国内音乐 App：先暂停内置播放，展示 1.5s 黑胶落针仪式感后定向唤起
+      // 第三方国内音乐 App：先暂停内置播放，展示 1.4s 黑胶落针仪式感后定向唤起
       try {
         player.pause();
       } catch {
@@ -245,48 +253,47 @@ export function VinylAppProvider({ children }: { children: React.ReactNode }) {
     [cancelCeremony, player, recordCardPlay, showToast, triggerBurst]
   );
 
-  const handleIncomingUrl = useCallback(
-    (url: string | null | undefined, isColdStart: boolean) => {
-      const cardId = extractCardIdFromUrl(url);
-      if (!cardId) return;
-
-      const target = cardsRef.current.find((c) => c.id.toLowerCase() === cardId.toLowerCase());
-      if (target) {
-        playCard(target, { fromNfcTap: true, isColdStart });
-      } else {
-        showToast(`未在唱片墙找到卡片 ID：${cardId}`);
-      }
-    },
-    [playCard, showToast]
-  );
-
-  // 监听冷启动与热启动的 Deep Link（桌面直接碰卡播放的核心入口）
+  // 监听冷启动与热启动的 Deep Link（用 state 入队，彻底消除冷启动竞态）
   useEffect(() => {
     Linking.getInitialURL()
       .then((url) => {
         if (url) {
-          pendingUrlRef.current = url;
+          setLastReceivedUrl(url);
+          setPendingLink({ url, isColdStart: true, receivedAt: Date.now() });
         }
       })
       .catch(() => {});
 
     const sub = Linking.addEventListener('url', ({ url }) => {
-      handleIncomingUrl(url, false);
+      if (url) {
+        setLastReceivedUrl(url);
+        setPendingLink({ url, isColdStart: false, receivedAt: Date.now() });
+      }
     });
 
     return () => {
       sub.remove();
     };
-  }, [handleIncomingUrl]);
+  }, []);
 
-  // 等本地唱片库加载完成后消费冷启动链接
+  // 只要唱片库已加载且队列中有新链接，立即消费并自动落针播放
   useEffect(() => {
-    if (cardsLoaded && pendingUrlRef.current) {
-      const url = pendingUrlRef.current;
-      pendingUrlRef.current = null;
-      handleIncomingUrl(url, true);
+    if (!cardsLoaded || !pendingLink) return;
+    const { url, isColdStart } = pendingLink;
+    setPendingLink(null);
+
+    const cardId = extractCardIdFromUrl(url);
+    if (!cardId) return;
+
+    const target = cardsRef.current.find(
+      (c) => c.id.toLowerCase() === cardId.toLowerCase()
+    );
+    if (target) {
+      playCard(target, { fromNfcTap: true, isColdStart });
+    } else {
+      showToast(`未在唱片墙找到卡片 ID：${cardId}`);
     }
-  }, [cardsLoaded, handleIncomingUrl]);
+  }, [cardsLoaded, pendingLink, playCard, showToast]);
 
   const togglePlayPause = useCallback(() => {
     if (!activeCard) {
@@ -332,6 +339,7 @@ export function VinylAppProvider({ children }: { children: React.ReactNode }) {
         const next = exists
           ? prev.map((c) => (c.id === card.id ? card : c))
           : [card, ...prev];
+        cardsRef.current = next;
         persistVinylCards(next).catch(() => {});
         return next;
       });
@@ -345,6 +353,7 @@ export function VinylAppProvider({ children }: { children: React.ReactNode }) {
     async (cardId: string) => {
       setCards((prev) => {
         const next = prev.filter((c) => c.id !== cardId);
+        cardsRef.current = next;
         persistVinylCards(next).catch(() => {});
         return next;
       });
@@ -366,6 +375,7 @@ export function VinylAppProvider({ children }: { children: React.ReactNode }) {
       const cleaned = lyrics?.trim() ? lyrics.trim() : undefined;
       setCards((prev) => {
         const next = prev.map((c) => (c.id === cardId ? { ...c, lyrics: cleaned } : c));
+        cardsRef.current = next;
         persistVinylCards(next).catch(() => {});
         return next;
       });
@@ -375,12 +385,11 @@ export function VinylAppProvider({ children }: { children: React.ReactNode }) {
     [showToast]
   );
 
-  const simulateNfcTap = useCallback(
-    (cardId: string) => {
-      handleIncomingUrl(`nfcmusic://c/${cardId}`, false);
-    },
-    [handleIncomingUrl]
-  );
+  const simulateNfcTap = useCallback((cardId: string) => {
+    const url = `nfcmusic://c/${cardId}`;
+    setLastReceivedUrl(url);
+    setPendingLink({ url, isColdStart: false, receivedAt: Date.now() });
+  }, []);
 
   const value = useMemo<VinylAppContextValue>(
     () => ({
@@ -395,6 +404,7 @@ export function VinylAppProvider({ children }: { children: React.ReactNode }) {
       ceremonyState,
       nfcTapBurst,
       toastMessage,
+      lastReceivedUrl,
       clearToast,
       showToast,
       playCard,
@@ -418,6 +428,7 @@ export function VinylAppProvider({ children }: { children: React.ReactNode }) {
       ceremonyState,
       nfcTapBurst,
       toastMessage,
+      lastReceivedUrl,
       clearToast,
       showToast,
       playCard,

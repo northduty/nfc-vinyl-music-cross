@@ -38,6 +38,7 @@ export function buildTargetedUris(
       } else if (contentType === 'ALBUM') {
         uris.push(`orpheus://album/${id}`);
       } else {
+        uris.push(`orpheus://song/${id}/?autoplay=1`);
         uris.push(`orpheus://song/${id}`);
       }
     }
@@ -45,7 +46,9 @@ export function buildTargetedUris(
   } else if (platform === 'QQ_MUSIC') {
     if (id) {
       if (contentType === 'SONG') {
-        const payload = encodeURIComponent(JSON.stringify({ song: [{ mid: id }], action: 'play' }));
+        const isNumericId = /^\d+$/.test(id);
+        const songObj = isNumericId ? { id: Number(id) } : { mid: id };
+        const payload = encodeURIComponent(JSON.stringify({ song: [songObj], action: 'play' }));
         uris.push(`qqmusic://qq.com/media/playSonglist?p=${payload}`);
         uris.push(`https://y.qq.com/n/ryqq/songDetail/${id}`);
       } else if (contentType === 'PLAYLIST') {

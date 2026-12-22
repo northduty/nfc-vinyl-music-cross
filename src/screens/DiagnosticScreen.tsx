@@ -33,7 +33,7 @@ const TEST_PLATFORMS: {
 ];
 
 export function DiagnosticScreen() {
-  const { cards, simulateNfcTap, showToast } = useVinylApp();
+  const { cards, simulateNfcTap, showToast, lastReceivedUrl } = useVinylApp();
   const [installedMap, setInstalledMap] = useState<Record<string, boolean>>({});
 
   const refreshDetection = useCallback(async () => {
@@ -76,6 +76,11 @@ export function DiagnosticScreen() {
       <Text style={styles.subtitle}>
         当前运行环境：{Platform.OS.toUpperCase()} · 已注册深度链接协议 nfcmusic://
       </Text>
+      {lastReceivedUrl ? (
+        <Text style={styles.subtitle} numberOfLines={2}>
+          最近一次收到的碰卡链接：{lastReceivedUrl}
+        </Text>
+      ) : null}
 
       {/* 桌面碰卡自检 */}
       <View style={styles.card}>

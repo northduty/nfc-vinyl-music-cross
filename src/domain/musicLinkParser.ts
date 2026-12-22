@@ -156,3 +156,33 @@ function parseQishui(url: string, titleHint?: string): ParsedMusicLink {
     suggestedTitle: titleHint,
   };
 }
+
+/**
+ * 若分享文案里是短链（如 163cn.tv / c6.y.qq.com / qishui.douyin.com/s/），
+ * 自动跟踪 HTTP 重定向还原真实长链并提取精确的歌曲/歌单 ID。
+ */
+export async function resolveShareTextAsync(rawInput: string): Promise<ParsedMusicLink | null> {
+  const initial = parseShareText(rawInput);
+  if (!initial) return null;
+  if (initial.externalId) return initial;
+
+  try {
+    const resp = await fetch(initial.cleanUrl, {
+      method: 'GET',
+      redirect: 'follow',
+    });
+    const finalUrl = resp.url;
+    if (finalUrl && finalUrl !== initial.cleanUrl) {
+      const resolved = parseShareText(finalUrl);
+      if (resolved) {
+        return {
+          ...resolved,
+          suggestedTitle: initial.suggestedTitle ?? resolved.suggestedTitle,
+        };
+      }
+    }
+  } catch {
+    // 离线或跨域失败时降级保留原始解析结果
+  }
+  return initial;
+}
