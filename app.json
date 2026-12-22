@@ -1,25 +1,61 @@
 {
   "expo": {
-    "name": "nfc-vinyl-music-cross",
+    "name": "PengJiaoVinyl",
     "slug": "nfc-vinyl-music-cross",
+    "scheme": "nfcmusic",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#12100E",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": false,
+      "bundleIdentifier": "com.nfcmusic.vinyl",
+      "infoPlist": {
+        "CFBundleDisplayName": "碰胶",
+        "UIBackgroundModes": ["audio"],
+        "LSApplicationQueriesSchemes": [
+          "orpheus",
+          "qqmusic",
+          "luna",
+          "shortcuts"
+        ],
+        "NFCReaderUsageDescription": "用于读取与绑定 NFC 黑胶音乐卡片，实现碰卡播放音乐。"
+      }
     },
     "android": {
+      "package": "com.nfcmusic.vinyl",
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#12100E",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "autoVerify": false,
+          "data": [
+            {
+              "scheme": "nfcmusic",
+              "host": "c"
+            }
+          ],
+          "category": ["BROWSABLE", "DEFAULT"]
+        }
+      ],
       "predictiveBackGestureEnabled": false
     },
     "web": {
       "favicon": "./assets/favicon.png"
-    }
+    },
+    "plugins": [
+      [
+        "expo-audio",
+        {
+          "enableBackgroundPlayback": true
+        }
+      ]
+    ]
   }
 }
