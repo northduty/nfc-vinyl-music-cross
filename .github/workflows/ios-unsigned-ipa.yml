@@ -7,6 +7,9 @@ on:
       - main
       - master
 
+permissions:
+  contents: write
+
 jobs:
   build-ios-ipa:
     name: Build Unsigned iOS IPA (macOS)
@@ -77,3 +80,19 @@ jobs:
           name: PengJiao-iOS-Unsigned-IPA
           path: PengJiao-iOS-Unsigned.ipa
           retention-days: 30
+
+      - name: Publish Direct Download to GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="ios-latest"
+          TITLE="碰胶 iOS 未签名安装包（最新构建 #${{ github.run_number }}）"
+          NOTES="自动编译自 commit \`${{ github.sha }}\`。iPhone Safari 可直接点击下方 \`PengJiao-iOS-Unsigned.ipa\` 免登录、免解压下载，导入 SideStore / 轻松签 / Sideloadly 安装。"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES" --latest
+            gh release upload "$TAG" PengJiao-iOS-Unsigned.ipa --clobber
+          else
+            gh release create "$TAG" PengJiao-iOS-Unsigned.ipa --title "$TITLE" --notes "$NOTES" --latest
+          fi
+
